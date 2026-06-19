@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# generated artifacts (regenerable via step*.py)
+out/
+
+# vercel / node
+.vercel/
+node_modules/
+
+# secrets / env
+.env*
