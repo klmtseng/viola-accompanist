@@ -8,22 +8,29 @@ import numpy as np
 from .score import Score
 
 
-def tempo_curve(beats, base_bpm=90.0, wobble_bpm=25.0, period_beats=8.0):
-    """忽快忽慢的 tempo(BPM),beat 的函數;結尾 3 拍漸慢 (ritardando) 到 60%。"""
+def tempo_curve(beats, base_bpm=90.0, wobble_bpm=25.0, period_beats=8.0, total_beats=16.0):
+    """忽快忽慢的 tempo(BPM),beat 的函數;結尾 3 拍漸慢 (ritardando) 到 60%。
+
+    total_beats 必須傳「整曲長度」。早期版本用 beats.max() 推斷 total,
+    導致純量/子陣列呼叫(如指標換算 step2:56)誤觸發 ritardando、tempo 被乘 0.6
+    (validity audit N1)。改為顯式參數,預設 = demo_score 長度 16。
+    """
     beats = np.asarray(beats, dtype=float)
     bpm = base_bpm + wobble_bpm * np.sin(2 * np.pi * beats / period_beats)
-    total = beats.max() if beats.size else 1.0
-    rit = np.clip((beats - (total - 3.0)) / 3.0, 0.0, 1.0)
+    rit = np.clip((beats - (total_beats - 3.0)) / 3.0, 0.0, 1.0)
     return bpm * (1.0 - 0.4 * rit)
 
 
-def build_time_map(score: Score, n: int = 4000):
+def build_time_map(score: Score, n: int = 4000, tempo_fn=None):
     """數值積分 beat→time。回傳 (beats, times)。
 
     seconds_per_beat = 60 / tempo(beat);time(b) = ∫ 60/tempo dβ。
+    tempo_fn:可選的自訂速度曲線 callable(beat→BPM);None 用內建 tempo_curve。
+    (OOS 評估用自訂曲線,確保速度不是 in-sample 調過的那條。)
     """
     beats = np.linspace(0.0, score.total_beats, n)
-    spb = 60.0 / tempo_curve(beats)            # 每拍秒數
+    bpm = tempo_fn(beats) if tempo_fn is not None else tempo_curve(beats, total_beats=score.total_beats)
+    spb = 60.0 / np.asarray(bpm, dtype=float)   # 每拍秒數
     dt = np.gradient(beats) * spb              # 每小段耗時
     times = np.cumsum(dt)
     times -= times[0]
@@ -40,10 +47,11 @@ def true_phi(score: Score, sr: int, time_map=None):
 
 
 def render(score: Score, sr: int = 22050, vibrato_hz: float = 5.5,
-           vibrato_semitones: float = 0.3, noise: float = 0.005, seed: int = 0):
+           vibrato_semitones: float = 0.3, noise: float = 0.005, seed: int = 0,
+           tempo_fn=None):
     """合成 viola 風音訊(泛音 + 揉音 + 包絡 + 底噪)。回傳 (audio, sr, t, phi)。"""
     rng = np.random.default_rng(seed)
-    beats, times = build_time_map(score)
+    beats, times = build_time_map(score, tempo_fn=tempo_fn)
     b2t = lambda b: float(np.interp(b, beats, times))
     duration = float(times[-1])
     audio = np.zeros(int(duration * sr) + sr)          # +1s 尾巴緩衝
